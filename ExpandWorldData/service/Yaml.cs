@@ -32,19 +32,27 @@ public class Yaml
 
   public static List<T> Read<T>(List<string> files)
   {
+    using var trace = EwdReloadTrace.Begin("EWD.Yaml.Read", $"type={typeof(T).FullName} count={files.Count}");
     List<T> result = [];
+    var errors = 0;
     foreach (var file in files)
     {
+      var start = System.Diagnostics.Stopwatch.GetTimestamp();
+      var completed = false;
       try
       {
         var lines = File.ReadAllText(file);
         result.AddRange(Deserialize<T>(lines, file));
+        completed = true;
       }
       catch (Exception ex)
       {
+        errors++;
         Log.Error($"Error reading {Path.GetFileName(file)}: {ex.Message}");
       }
+      finally { trace.File(file, start, completed); }
     }
+    trace.Complete($"dtoCount={result.Count} errors={errors}");
     return result;
   }
 
@@ -75,9 +83,9 @@ public class Yaml
   public static void SetupWatcher(ConfigFile config)
   {
     FileSystemWatcher watcher = new(Path.GetDirectoryName(config.ConfigFilePath), Path.GetFileName(config.ConfigFilePath));
-    watcher.Changed += (s, e) => ReadConfigValues(e.FullPath, config);
-    watcher.Created += (s, e) => ReadConfigValues(e.FullPath, config);
-    watcher.Renamed += (s, e) => ReadConfigValues(e.FullPath, config);
+    watcher.Changed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => ReadConfigValues(e.FullPath, config));
+    watcher.Created += (s, e) => EwdReloadTrace.RunEvent(s, e, () => ReadConfigValues(e.FullPath, config));
+    watcher.Renamed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => ReadConfigValues(e.FullPath, config));
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, "EWD.Config.Reload");
     watcher.EnableRaisingEvents = true;
@@ -101,10 +109,10 @@ public class Yaml
   public static void SetupWatcher(string folder, string pattern, Action<string> action)
   {
     FileSystemWatcher watcher = new(folder, pattern);
-    watcher.Created += (s, e) => action(e.FullPath);
-    watcher.Changed += (s, e) => action(e.FullPath);
-    watcher.Renamed += (s, e) => action(e.FullPath);
-    watcher.Deleted += (s, e) => action(e.FullPath);
+    watcher.Created += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action(e.FullPath));
+    watcher.Changed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action(e.FullPath));
+    watcher.Renamed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action(e.FullPath));
+    watcher.Deleted += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action(e.FullPath));
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
@@ -112,10 +120,10 @@ public class Yaml
   public static void SetupWatcher(string folder, string pattern, Action action)
   {
     FileSystemWatcher watcher = new(folder, pattern);
-    watcher.Created += (s, e) => action();
-    watcher.Changed += (s, e) => action();
-    watcher.Renamed += (s, e) => action();
-    watcher.Deleted += (s, e) => action();
+    watcher.Created += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action());
+    watcher.Changed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action());
+    watcher.Renamed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action());
+    watcher.Deleted += (s, e) => EwdReloadTrace.RunEvent(s, e, () => action());
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
@@ -160,10 +168,10 @@ public class Yaml
       }
       else EwdReloadTrace.Write("decision=skip reason=automatic-reload-disabled");
     }
-    watcher.Created += (s, e) => Changed(e.FullPath);
-    watcher.Changed += (s, e) => Changed(e.FullPath);
-    watcher.Renamed += (s, e) => Changed(e.FullPath);
-    watcher.Deleted += (s, e) => Changed(e.FullPath);
+    watcher.Created += (s, e) => EwdReloadTrace.RunEvent(s, e, () => Changed(e.FullPath));
+    watcher.Changed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => Changed(e.FullPath));
+    watcher.Renamed += (s, e) => EwdReloadTrace.RunEvent(s, e, () => Changed(e.FullPath));
+    watcher.Deleted += (s, e) => EwdReloadTrace.RunEvent(s, e, () => Changed(e.FullPath));
     watcher.IncludeSubdirectories = true;
     watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action) + $" setting={setting.Definition.Key}");
     watcher.EnableRaisingEvents = true;

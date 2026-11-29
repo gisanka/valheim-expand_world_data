@@ -26,7 +26,11 @@ internal static class DataYamlCache
 
   internal static List<DataYaml> Read(List<string> files)
   {
-    if (Enabled?.Value != true) return Yaml.Read<DataYaml>(files);
+    if (Enabled?.Value != true)
+    {
+      EwdReloadTrace.Write("cache=disabled fallback=yaml");
+      return Yaml.Read<DataYaml>(files);
+    }
     string root;
     try
     {
@@ -62,7 +66,9 @@ internal static class DataYamlCache
     catch (Exception e)
     {
       Log.Warning($"Data YAML cache unavailable: {e.Message}");
-      return Yaml.Read<DataYaml>(files);
+      var fallback = Yaml.Read<DataYaml>(files);
+      trace.Complete("fallback-yaml");
+      return fallback;
     }
 
     List<DataYaml> result = [];
@@ -72,6 +78,8 @@ internal static class DataYamlCache
       stats.Files++;
       var fileStart = Stopwatch.GetTimestamp();
       var completed = false;
+      var detail = "cache=unknown";
+      stats.LastMiss = null;
       try
       {
         var start = Stopwatch.GetTimestamp();
@@ -95,6 +103,8 @@ internal static class DataYamlCache
         if (path != null && fingerprint != null && TryRead(path, version, fingerprint, stats, out var cached))
         {
           stats.Hits++;
+          detail = "cache=hit";
+          if (EwdReloadTrace.IsTrigger(file)) detail += $" sha256={Hex(fingerprint)}";
           result.AddRange(cached);
           completed = true;
           continue;
@@ -104,6 +114,8 @@ internal static class DataYamlCache
         bool strict;
         try { parsed = Parse(raw, file, out strict); }
         finally { stats.YamlParse += Stopwatch.GetTimestamp() - start; }
+        detail = $"cache=miss reason={stats.LastMiss ?? "unknown"} strict={strict}";
+        if (fingerprint != null) detail += $" sha256={Hex(fingerprint)}";
         // The tolerant path must continue to emit the original strict-parser diagnostic on every load.
         if (strict && path != null && fingerprint != null)
           TryWrite(file, path, version, fingerprint, parsed, stats);
@@ -119,7 +131,7 @@ internal static class DataYamlCache
       finally
       {
         stats.RecordFile(file, Stopwatch.GetTimestamp() - fileStart);
-        trace.File(file, fileStart, completed);
+        trace.File(file, fileStart, completed, detail);
       }
     }
     // Do not let transient source-discovery failures delete recently useful entries.
@@ -279,7 +291,12 @@ internal static class DataYamlCache
       if (Slowest.Count > 5) Slowest.RemoveAt(5);
     }
     internal long YamlBytes, CacheBytesRead, CacheBytesWritten, YamlRead, Fingerprint, CacheRead, Decode, YamlParse, Encode, Write;
-    internal void Miss(string reason) => Misses[reason] = Misses.TryGetValue(reason, out var count) ? count + 1 : 1;
+    internal string? LastMiss;
+    internal void Miss(string reason)
+    {
+      LastMiss = reason;
+      Misses[reason] = Misses.TryGetValue(reason, out var count) ? count + 1 : 1;
+    }
     private static string Ms(long ticks) => (ticks * 1000.0 / Stopwatch.Frequency).ToString("F2", CultureInfo.InvariantCulture);
     internal void Report()
     {

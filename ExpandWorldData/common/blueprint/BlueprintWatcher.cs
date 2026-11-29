@@ -48,17 +48,17 @@ public static partial class BlueprintWatcher
   {
     var watcher = new FileSystemWatcher(folder, pattern)
     {
-      IncludeSubdirectories = true,
-      SynchronizingObject = ThreadingHelper.SynchronizingObject
+      IncludeSubdirectories = true
     };
-    watcher.Created += (_, e) => Queue(e.FullPath);
-    watcher.Changed += (_, e) => Queue(e.FullPath);
-    watcher.Deleted += (_, e) => Queue(e.FullPath);
-    watcher.Renamed += (_, e) =>
+    watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, "EWD.BlueprintWatcher");
+    watcher.Created += (sender, e) => EwdReloadTrace.RunEvent(sender, e, () => Queue(e.FullPath));
+    watcher.Changed += (sender, e) => EwdReloadTrace.RunEvent(sender, e, () => Queue(e.FullPath));
+    watcher.Deleted += (sender, e) => EwdReloadTrace.RunEvent(sender, e, () => Queue(e.FullPath));
+    watcher.Renamed += (sender, e) => EwdReloadTrace.RunEvent(sender, e, () =>
     {
       Queue(e.OldFullPath);
       Queue(e.FullPath);
-    };
+    });
     watcher.EnableRaisingEvents = true;
     Watchers.Add(watcher);
   }
@@ -66,12 +66,14 @@ public static partial class BlueprintWatcher
   private static void Queue(string path)
   {
     Pending.Add(Path.GetFileNameWithoutExtension(path));
+    EwdReloadTrace.Write($"blueprint-queue path={EwdReloadTrace.Quote(path)} pendingNames={Pending.Count}");
     Debounce?.Stop();
     Debounce?.Start();
   }
 
   private static void Flush()
   {
+    using var trace = EwdReloadTrace.Begin("EWD.BlueprintWatcher.Flush", $"pendingNames={Pending.Count}");
     var names = new List<string>(Pending);
     Pending.Clear();
     foreach (var name in names)
@@ -80,6 +82,7 @@ public static partial class BlueprintWatcher
       {
         var existed = BlueprintCache.HasName(name);
         var wasLoaded = BlueprintCache.IsLoaded(name);
+        EwdReloadTrace.Write($"blueprint-invalidate name={EwdReloadTrace.Quote(name)} loaded={wasLoaded} existed={existed}");
         BlueprintCache.Remove(name);
         OnChanged(name, wasLoaded, existed != BlueprintCache.HasName(name));
       }
@@ -88,5 +91,6 @@ public static partial class BlueprintWatcher
         Log.Error($"Failed to reload blueprint {name}: {e.Message}");
       }
     }
+    trace.Complete();
   }
 }

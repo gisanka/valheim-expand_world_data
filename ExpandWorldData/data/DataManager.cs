@@ -383,8 +383,18 @@ public class DataManager : MonoBehaviour
     try
     {
       var files = Directory.GetFiles(Yaml.BaseDirectory, pattern, SearchOption.AllDirectories).Reverse().ToList();
-      trace.Files(files);
-      var result = files.ToDictionary(Path.GetFileNameWithoutExtension, File.ReadAllText);
+      var result = files.ToDictionary(Path.GetFileNameWithoutExtension, path =>
+      {
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var completed = false;
+        try
+        {
+          var text = File.ReadAllText(path);
+          completed = true;
+          return text;
+        }
+        finally { trace.File(path, start, completed); }
+      });
       trace.Complete($"read-{result.Count}-files");
       return result;
     }

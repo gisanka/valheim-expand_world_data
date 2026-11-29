@@ -37,13 +37,14 @@ public abstract class YamlDataManager
   public void CreateConfigs()
   {
     if (Helper.IsClient() || File.Exists(FilePath)) return;
+    EwdReloadTrace.Write($"write=default-config path={EwdReloadTrace.Quote(FilePath)} pattern={Pattern}");
     WriteDefaultConfig();
     Yaml.IgnoreWrites(Pattern);
   }
 
   public void ReadConfigs()
   {
-    using var trace = EwdReloadTrace.Begin("EWD.YamlDataManager.ReadConfigs", $"pattern={Pattern} enabled={DataEnabled}");
+    using var trace = EwdReloadTrace.Begin("EWD.YamlDataManager.ReadConfigs", $"pattern={Pattern}");
     if (Helper.IsClient()) { trace.Complete("skip-client"); return; }
     // Written even when disabled so users have a file to start from.
     CreateConfigs();
@@ -84,7 +85,8 @@ public abstract class YamlDataManager
 
   protected SetResult Apply(Dictionary<string, string> files)
   {
-    if (files.Count == 0 && !Customized) return SetResult.Applied;
+    using var trace = EwdReloadTrace.Begin("EWD.YamlDataManager.Apply", $"pattern={Pattern} files={files.Count} customized={Customized}");
+    if (files.Count == 0 && !Customized) { trace.Complete("skip-no-custom-data"); return SetResult.Applied; }
     SetResult result;
     try
     {
@@ -94,11 +96,14 @@ public abstract class YamlDataManager
     {
       Log.Error(e.Message);
       Log.Error(e.StackTrace);
+      trace.Complete("exception");
       return SetResult.Failed;
     }
-    if (result != SetResult.Applied) return result;
+    trace.Mark($"set result={result}");
+    if (result != SetResult.Applied) { trace.Complete(result.ToString()); return result; }
     Customized = files.Count > 0;
     Refresh.Request(Regen.Patches);
+    trace.Complete(result.ToString());
     return result;
   }
 }
