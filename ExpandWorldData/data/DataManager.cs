@@ -377,12 +377,16 @@ public class DataManager : MonoBehaviour
   }
   public static Dictionary<string, string>? Read(string pattern)
   {
+    using var trace = EwdReloadTrace.Begin("EWD.DataManager.Read", $"pattern={pattern}");
     if (!Directory.Exists(Yaml.BaseDirectory))
       Directory.CreateDirectory(Yaml.BaseDirectory);
     try
     {
       var files = Directory.GetFiles(Yaml.BaseDirectory, pattern, SearchOption.AllDirectories).Reverse().ToList();
-      return files.ToDictionary(Path.GetFileNameWithoutExtension, File.ReadAllText);
+      trace.Files(files);
+      var result = files.ToDictionary(Path.GetFileNameWithoutExtension, File.ReadAllText);
+      trace.Complete($"read-{result.Count}-files");
+      return result;
     }
     catch (Exception e)
     {

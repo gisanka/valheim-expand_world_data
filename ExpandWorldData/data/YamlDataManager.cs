@@ -43,28 +43,33 @@ public abstract class YamlDataManager
 
   public void ReadConfigs()
   {
-    if (Helper.IsClient()) return;
+    using var trace = EwdReloadTrace.Begin("EWD.YamlDataManager.ReadConfigs", $"pattern={Pattern} enabled={DataEnabled}");
+    if (Helper.IsClient()) { trace.Complete("skip-client"); return; }
     // Written even when disabled so users have a file to start from.
     CreateConfigs();
     if (!DataEnabled)
     {
-      if (Apply([]) == SetResult.Applied) OnApplied([]);
+      var disabledResult = Apply([]);
+      if (disabledResult == SetResult.Applied) OnApplied([]);
+      trace.Complete($"disabled-{disabledResult}");
       return;
     }
     // Rewrites are read right away so the watcher doesn't cause a second load.
     var files = DataManager.Read(Pattern);
-    if (files == null) return;
+    if (files == null) { trace.Complete("read-failed"); return; }
     var result = Apply(files);
+    trace.Mark($"apply result={result}");
     if (result == SetResult.Rewritten)
     {
       Yaml.IgnoreWrites(Pattern);
       files = DataManager.Read(Pattern);
-      if (files == null) return;
+      if (files == null) { trace.Complete("read-failed"); return; }
       var previousBackfill = AllowBackfill;
       AllowBackfill = false;
       try
       {
         result = Apply(files);
+        trace.Mark($"reapply-rewritten result={result}");
       }
       finally
       {
@@ -74,6 +79,7 @@ public abstract class YamlDataManager
     if (result == SetResult.Applied) OnApplied(files);
     else if (result == SetResult.Rewritten)
       Log.Warning($"{Pattern}: Files were rewritten again while loading. Skipped.");
+    trace.Complete(result.ToString());
   }
 
   protected SetResult Apply(Dictionary<string, string> files)

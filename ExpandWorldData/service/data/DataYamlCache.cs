@@ -42,6 +42,7 @@ internal static class DataYamlCache
 
   internal static List<DataYaml> ReadFiles(List<string> files, string root)
   {
+    using var trace = EwdReloadTrace.Begin("EWD.DataYamlCache.ReadFiles", $"count={files.Count} root={EwdReloadTrace.Quote(root)}");
     var stats = new Stats();
     byte[] version;
     try
@@ -70,6 +71,7 @@ internal static class DataYamlCache
     {
       stats.Files++;
       var fileStart = Stopwatch.GetTimestamp();
+      var completed = false;
       try
       {
         var start = Stopwatch.GetTimestamp();
@@ -94,6 +96,7 @@ internal static class DataYamlCache
         {
           stats.Hits++;
           result.AddRange(cached);
+          completed = true;
           continue;
         }
         start = Stopwatch.GetTimestamp();
@@ -106,13 +109,18 @@ internal static class DataYamlCache
           TryWrite(file, path, version, fingerprint, parsed, stats);
         else if (!strict) stats.StrictRejected++;
         result.AddRange(parsed);
+        completed = true;
       }
       catch (Exception ex)
       {
         stats.FileErrors++;
         Log.Error($"Error reading {Path.GetFileName(file)}: {ex.Message}");
       }
-      finally { stats.RecordFile(file, Stopwatch.GetTimestamp() - fileStart); }
+      finally
+      {
+        stats.RecordFile(file, Stopwatch.GetTimestamp() - fileStart);
+        trace.File(file, fileStart, completed);
+      }
     }
     // Do not let transient source-discovery failures delete recently useful entries.
     try
@@ -126,6 +134,7 @@ internal static class DataYamlCache
     }
     catch (Exception) { stats.CleanupFailures++; }
     stats.Report();
+    trace.Complete($"hits={stats.Hits} errors={stats.FileErrors}");
     return result;
   }
 

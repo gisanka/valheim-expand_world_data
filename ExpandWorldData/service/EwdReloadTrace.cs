@@ -1,0 +1,177 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Threading;
+
+namespace Service;
+
+// Debug-only tracing at the existing FileSystemWatcher dispatch boundary.
+internal sealed class EwdReloadTrace : ISynchronizeInvoke
+{
+  private readonly ISynchronizeInvoke Target;
+  private readonly int WatcherId;
+  private readonly string Consumer;
+  private static int NextWatcher;
+  private static long NextId;
+  [ThreadStatic] private static long EventId;
+  [ThreadStatic] private static long OperationId;
+
+  private EwdReloadTrace(FileSystemWatcher watcher, ISynchronizeInvoke target, string consumer)
+  {
+    Target = target;
+    Consumer = consumer;
+    WatcherId = Interlocked.Increment(ref NextWatcher);
+    Write($"watcher={WatcherId} register consumer={Consumer} root={Quote(watcher.Path)} filter={Quote(watcher.Filter)} recursive={watcher.IncludeSubdirectories} notify={watcher.NotifyFilter} buffer={watcher.InternalBufferSize} frequency={Stopwatch.Frequency}");
+    watcher.Error += (_, e) => Write($"watcher={WatcherId} watcher-error consumer={Consumer} error={Quote(e.GetException().ToString())}");
+  }
+
+  public static ISynchronizeInvoke Wrap(FileSystemWatcher watcher, ISynchronizeInvoke target, string consumer) =>
+    new EwdReloadTrace(watcher, target, consumer);
+
+  public static string Describe(Delegate action) =>
+    $"{action.Method.DeclaringType?.Assembly.GetName().Name}:{action.Method.DeclaringType?.FullName}.{action.Method.Name}";
+
+  public static string Quote(string value) =>
+    "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n") + "\"";
+
+  private static string Ms(long ticks) =>
+    (ticks * 1000d / Stopwatch.Frequency).ToString("F3", CultureInfo.InvariantCulture);
+
+  public static void Write(string message)
+  {
+    // Diagnostic logging must not break a load or watcher callback.
+    try
+    {
+      Log.Info($"[ReloadTrace EWD] utc={DateTime.UtcNow:O} tick={Stopwatch.GetTimestamp()} thread={Thread.CurrentThread.ManagedThreadId} event={EventId} op={OperationId} {message}");
+    }
+    catch (Exception) { }
+  }
+
+  public bool InvokeRequired => Target.InvokeRequired;
+
+  public IAsyncResult BeginInvoke(Delegate method, object?[]? args)
+  {
+    var request = Capture(args);
+    try
+    {
+      return Target.BeginInvoke(new Func<object?>(() => Dispatch(method, args, request)), Array.Empty<object>());
+    }
+    catch (Exception ex)
+    {
+      Write($"watcher={WatcherId} request={request.Id} dispatch-failed error={Quote(ex.ToString())}");
+      throw;
+    }
+  }
+
+  public object? EndInvoke(IAsyncResult result) => Target.EndInvoke(result);
+
+  public object? Invoke(Delegate method, object?[]? args)
+  {
+    var request = Capture(args);
+    return Target.Invoke(new Func<object?>(() => Dispatch(method, args, request)), Array.Empty<object>());
+  }
+
+  private (long Id, long Tick) Capture(object?[]? args)
+  {
+    var tick = Stopwatch.GetTimestamp();
+    var id = Interlocked.Increment(ref NextId);
+    var file = args != null && args.Length > 1 ? args[1] as FileSystemEventArgs : null;
+    var detail = file == null ? "kind=other" : $"kind={file.ChangeType} path={Quote(file.FullPath)}";
+    if (file is RenamedEventArgs renamed) detail += $" old={Quote(renamed.OldFullPath)}";
+    Write($"watcher={WatcherId} request={id} queued consumer={Consumer} arrivalTick={tick} {detail}");
+    return (id, tick);
+  }
+
+  private object? Dispatch(Delegate method, object?[]? args, (long Id, long Tick) request)
+  {
+    var previous = EventId;
+    EventId = request.Id;
+    var start = Stopwatch.GetTimestamp();
+    Write($"watcher={WatcherId} callback-begin consumer={Consumer} queueMs={Ms(start - request.Tick)}");
+    var outcome = "returned";
+    try { return method.DynamicInvoke(args); }
+    catch (Exception ex)
+    {
+      outcome = "exception";
+      Write($"callback-error error={Quote(ex.ToString())}");
+      throw;
+    }
+    finally
+    {
+      Write($"watcher={WatcherId} callback-end consumer={Consumer} outcome={outcome} elapsedMs={Ms(Stopwatch.GetTimestamp() - start)}");
+      EventId = previous;
+    }
+  }
+
+  public static Scope Begin(string operation, string detail = "") => new(operation, detail);
+
+  public sealed class Scope : IDisposable
+  {
+    private readonly string Name;
+    private readonly long Id, Parent, Start;
+    private long Last;
+    private readonly int Gc0, Gc1, Gc2;
+    private readonly List<string> Records = new();
+    private string Outcome = "not-completed";
+    private int Count;
+
+    internal Scope(string name, string detail)
+    {
+      Name = name;
+      Parent = OperationId;
+      Id = Interlocked.Increment(ref NextId);
+      OperationId = Id;
+      Start = Last = Stopwatch.GetTimestamp();
+      Gc0 = GC.CollectionCount(0);
+      Gc1 = GC.CollectionCount(1);
+      Gc2 = GC.CollectionCount(2);
+      Write($"begin name={Name} parent={Parent} {detail}");
+      if (EventId == 0 && Parent == 0)
+        Write($"direct-caller stack={Quote(Environment.StackTrace)}");
+    }
+
+    public void Mark(string phase)
+    {
+      var now = Stopwatch.GetTimestamp();
+      Write($"phase name={Name} phase={phase} deltaMs={Ms(now - Last)} totalMs={Ms(now - Start)}");
+      Last = now;
+    }
+
+    public void Files(IEnumerable<string> paths)
+    {
+      foreach (var path in paths) Add($"planned={Quote(path)}");
+      Flush();
+    }
+
+    public void File(string path, long start, bool completed)
+    {
+      Add($"path={Quote(path)} startTick={start} elapsedMs={Ms(Stopwatch.GetTimestamp() - start)} completed={completed}");
+    }
+
+    private void Add(string record)
+    {
+      Records.Add(record);
+      Count++;
+      if (Records.Count >= 12) Flush();
+    }
+
+    private void Flush()
+    {
+      if (Records.Count == 0) return;
+      Write($"files name={Name} records={string.Join(" | ", Records)}");
+      Records.Clear();
+    }
+
+    public void Complete(string outcome = "completed") => Outcome = outcome;
+
+    public void Dispose()
+    {
+      Flush();
+      Write($"end name={Name} outcome={Outcome} elapsedMs={Ms(Stopwatch.GetTimestamp() - Start)} fileRecords={Count} gc={GC.CollectionCount(0) - Gc0}/{GC.CollectionCount(1) - Gc1}/{GC.CollectionCount(2) - Gc2}");
+      OperationId = Parent;
+    }
+  }
+}

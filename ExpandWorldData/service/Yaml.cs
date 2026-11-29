@@ -79,15 +79,16 @@ public class Yaml
     watcher.Created += (s, e) => ReadConfigValues(e.FullPath, config);
     watcher.Renamed += (s, e) => ReadConfigValues(e.FullPath, config);
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, "EWD.Config.Reload");
     watcher.EnableRaisingEvents = true;
   }
   private static void ReadConfigValues(string path, ConfigFile config)
   {
-    if (!File.Exists(path)) return;
+    if (!File.Exists(path)) { EwdReloadTrace.Write("decision=skip reason=missing-config"); return; }
     BackupFile(path);
     try
     {
+      EwdReloadTrace.Write($"decision=reload-config path={EwdReloadTrace.Quote(path)}");
       config.Reload();
     }
     catch
@@ -105,7 +106,7 @@ public class Yaml
     watcher.Renamed += (s, e) => action(e.FullPath);
     watcher.Deleted += (s, e) => action(e.FullPath);
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
   }
   public static void SetupWatcher(string folder, string pattern, Action action)
@@ -116,7 +117,7 @@ public class Yaml
     watcher.Renamed += (s, e) => action();
     watcher.Deleted += (s, e) => action();
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action));
     watcher.EnableRaisingEvents = true;
   }
   public static void SetupWatcher(string pattern, Action action) => SetupWatcher(BaseDirectory, pattern, file =>
@@ -136,15 +137,16 @@ public class Yaml
     FileSystemWatcher watcher = new(BaseDirectory, pattern);
     void Changed(string path)
     {
-      if (!ExpandWorldData.Configuration.IsDataAllowed(setting)) return;
+      if (!ExpandWorldData.Configuration.IsDataAllowed(setting)) { EwdReloadTrace.Write("decision=skip reason=data-not-allowed"); return; }
       if (!File.Exists(path))
       {
         // Reading also recreates a deleted main file, even if the data is disabled.
+        EwdReloadTrace.Write($"decision=missing-file reload={ExpandWorldData.Configuration.DataReload}");
         if (ExpandWorldData.Configuration.DataReload) action();
         return;
       }
-      if (IgnoredWrites.TryGetValue(path, out var ignored) && File.GetLastWriteTimeUtc(path) <= ignored) return;
-      if (!setting.Value && (WorldLoading || File.GetLastWriteTimeUtc(path) <= WorldLoadedAt)) return;
+      if (IgnoredWrites.TryGetValue(path, out var ignored) && File.GetLastWriteTimeUtc(path) <= ignored) { EwdReloadTrace.Write("decision=skip reason=ignored-write"); return; }
+      if (!setting.Value && (WorldLoading || File.GetLastWriteTimeUtc(path) <= WorldLoadedAt)) { EwdReloadTrace.Write("decision=skip reason=disabled-during-world-load"); return; }
       BackupFile(path);
       if (!setting.Value)
       {
@@ -152,14 +154,18 @@ public class Yaml
         setting.Value = true;
       }
       else if (ExpandWorldData.Configuration.DataReload)
+      {
+        EwdReloadTrace.Write("decision=reload reason=enabled-data-watcher");
         action();
+      }
+      else EwdReloadTrace.Write("decision=skip reason=automatic-reload-disabled");
     }
     watcher.Created += (s, e) => Changed(e.FullPath);
     watcher.Changed += (s, e) => Changed(e.FullPath);
     watcher.Renamed += (s, e) => Changed(e.FullPath);
     watcher.Deleted += (s, e) => Changed(e.FullPath);
     watcher.IncludeSubdirectories = true;
-    watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+    watcher.SynchronizingObject = EwdReloadTrace.Wrap(watcher, ThreadingHelper.SynchronizingObject, EwdReloadTrace.Describe(action) + $" setting={setting.Definition.Key}");
     watcher.EnableRaisingEvents = true;
   }
   private static void BackupFile(string path)
@@ -169,6 +175,7 @@ public class Yaml
       System.IO.Directory.CreateDirectory(BackupDirectory);
     var stamp = DateTime.Now.ToString("yyyy-MM-dd");
     var name = $"{Path.GetFileNameWithoutExtension(path)}_{stamp}{Path.GetExtension(path)}.bak";
+    EwdReloadTrace.Write($"write=backup source={EwdReloadTrace.Quote(path)} destination={EwdReloadTrace.Quote(Path.Combine(BackupDirectory, name))}");
     File.Copy(path, Path.Combine(BackupDirectory, name), true);
   }
 

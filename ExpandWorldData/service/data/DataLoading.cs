@@ -61,22 +61,30 @@ public class DataLoading
 
   public static void LoadEntries()
   {
+    using var trace = EwdReloadTrace.Begin("EWD.DataLoading.LoadEntries", $"previousEntries={Data.Count}");
     var prev = Data;
     Data = [];
     ValueGroups.Clear();
     var files = GetSourceFiles(GamePath, ProfilePath, Yaml.BaseDirectory, Pattern);
+    trace.Mark($"discover-files count={files.Count}");
+    trace.Files(files);
     var data = DataYamlCache.Read(files);
+    trace.Mark($"read-cache-or-yaml dtoCount={data.Count}");
     foreach (var d in data)
       ValueGroups.Add(d);
     if (ValueGroups.Count > 0)
       Log.Info($"Loaded {ValueGroups.Count} value groups.");
 
     // Entries need fully resolved value groups, so two passes are needed.
+    trace.Mark($"add-value-groups count={ValueGroups.Count}");
     ValueGroups.Resolve();
+    trace.Mark("resolve-value-groups");
     foreach (var d in data)
       LoadEntry(d, prev);
+    trace.Mark($"build-data-entries count={Data.Count}");
     PrefabHelper.ClearCache();
     Log.Info($"Loaded {Data.Count} data entries.");
+    trace.Complete();
   }
 
   private static List<string> GetSourceFiles(string gamePath, string profilePath, string baseDirectory, string pattern) =>
