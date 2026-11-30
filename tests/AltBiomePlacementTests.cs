@@ -65,7 +65,7 @@ public class AltBiomePlacementTests
     filePath.SetValue(null, Path.Combine(directory, "expand_altbiomes.yaml"));
     var config = new ConfigFile(Path.Combine(directory, "test.cfg"), false) { SaveOnConfigSet = false };
     Configuration.configDataMigration = config.Bind("Test", "Migration", false);
-    Configuration.configDataAltBiomes = config.Bind("Test", "Alt biomes", true);
+    Configuration.configDataAltBiomes = config.Bind("Test", "Alt biomes", DataMode.On);
     Configuration.configSplitDataPerMod = config.Bind("Test", "Split per mod", false);
     var synced = typeof(Configuration).GetField("valueAltBiomeData", Static)!;
     synced.SetValue(null, FormatterServices.GetUninitializedObject(synced.FieldType));
@@ -355,7 +355,7 @@ public class AltBiomePlacementTests
     EnableBackfill();
     const string yaml = "- name: VanillaRegion\n";
     File.WriteAllText(AltBiomeManager.FilePath, yaml);
-    Configuration.configDataAltBiomes.Value = false;
+    Configuration.configDataAltBiomes.Value = DataMode.Off;
 
     AltBiomeManager.ReadConfigs();
 

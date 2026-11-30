@@ -2,6 +2,8 @@
 
 Locations are the points of interest in the world, like structures and dungeons.
 
+In server-only mode, a connected vanilla client may keep an already displayed location icon until reconnecting after an icon change.
+
 See the [wiki](https://valheim.wiki/Point_of_Interest) for more info.
 
 Locations are pregenerated at world generation. This means that console commands must be used to apply changes to existing worlds. Vanilla command `genloc` can be used to redistribute them on unexplored areas. Recommended to use Upgrade World mod for more options.
@@ -119,6 +121,14 @@ See the [wiki](https://valheim.wiki/Point_of_Interest) for more info.
 - scaleUniform (default: `true`): If disabled, each axis is scaled independently.
 - pregenerate (default: `false`): If true, the zone is automatically generated, even when not explored.
   - This can be useful for Expand World Prefabs mod, if some object in the location needs to be available.
+
+## Local loading screen
+
+`Location pregeneration wait (minutes)` in `2. Features` waits up to the configured time for locations marked `pregenerate: true` before your first spawn in a local world. `0` skips this wait.
+
+`Extra loading delay (seconds)` keeps the loading screen open once the game is ready for your first local spawn. `30` adds 30 seconds in any local world. `0` skips this delay.
+
+With both settings enabled, the extra delay starts when your spawn is ready and the location wait has ended.
 
 ## Location grouping
 

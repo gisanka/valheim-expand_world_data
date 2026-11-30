@@ -41,6 +41,7 @@ public partial class PersistentEventManager
   {
     var result = BuildServerOnly(files, out var data, out var extras, out var objectExtras);
     if (result != SetResult.Applied) return result;
+    if (YamlDataManager.BackfillEnabled && AddMissingEntries(extras.Keys.ToList())) return SetResult.Rewritten;
     // sourceEventId is shared with saves and unmodded clients. Never reorder or remove slots.
     system.m_possibleEvents = data;
     PersistentEventLoader.Extra = extras;

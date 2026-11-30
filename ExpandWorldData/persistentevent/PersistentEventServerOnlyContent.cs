@@ -9,7 +9,7 @@ namespace ExpandWorldData.PersistentEvents;
 
 public partial class PersistentEventManager
 {
-  private static void ValidateServerOnlyLocation(string name)
+  internal static void ValidateServerOnlyLocation(string name)
   {
     if (name == "") return;
     var location = ZoneSystem.instance ? ZoneSystem.instance.GetLocation(name) : null;
@@ -67,16 +67,16 @@ public partial class PersistentEventManager
   // Native event containers are valid only for direct placement without custom data.
   private static bool ValidateServerOnlyPrefab(string name, HashSet<string> visiting, bool allowEventPrefabs)
   {
-    if (allowEventPrefabs && PersistentEventLoader.GetOriginalPrefab(name)) return true;
-    var prefab = ZNetScene.instance.GetPrefab(name);
+    var prefab = PersistentEventLoader.FindPrefab(name);
     if (prefab)
     {
-      if (!prefab.GetComponent<ZNetView>())
+      if (allowEventPrefabs && ReferenceEquals(prefab, PersistentEventLoader.GetOriginalPrefab(name))) return true;
+      if (!ZNetScene.instance.GetPrefab(name))
+        throw new ArgumentException($"Persistent event prefab '{name}' requires a registered network prefab for custom data or blueprint use.");
+      if (!PersistentEventLoader.HasNetworkView(prefab))
         throw new ArgumentException($"Persistent event prefab '{name}' has no ZNetView and cannot be sent to vanilla clients.");
       return true;
     }
-    if (PersistentEventLoader.GetOriginalPrefab(name))
-      throw new ArgumentException($"Persistent event prefab '{name}' requires a registered network prefab for custom data or blueprint use.");
     var blueprintName = Parse.Name(name);
     if (!visiting.Add(blueprintName))
       throw new ArgumentException($"Recursive persistent event blueprint '{name}'.");

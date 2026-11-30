@@ -131,25 +131,26 @@ public class Yaml
     foreach (var file in System.IO.Directory.GetFiles(BaseDirectory, pattern, SearchOption.AllDirectories))
       IgnoredWrites[file] = File.GetLastWriteTimeUtc(file);
   }
-  public static void SetupDataWatcher(string pattern, ConfigEntry<bool> setting, Action action)
+  public static void SetupDataWatcher(string pattern, ConfigEntry<DataMode> setting, Action action)
   {
     FileSystemWatcher watcher = new(BaseDirectory, pattern);
     void Changed(string path)
     {
-      if (!ExpandWorldData.Configuration.IsDataAllowed(setting)) return;
       if (!File.Exists(path))
       {
         // Reading also recreates a deleted main file, even if the data is disabled.
         if (ExpandWorldData.Configuration.DataReload) action();
         return;
       }
+      if (!ExpandWorldData.Configuration.IsDataAllowed(setting)) return;
       if (IgnoredWrites.TryGetValue(path, out var ignored) && File.GetLastWriteTimeUtc(path) <= ignored) return;
-      if (!setting.Value && (WorldLoading || File.GetLastWriteTimeUtc(path) <= WorldLoadedAt)) return;
+      if (setting.Value == DataMode.Off) return;
+      if (setting.Value == DataMode.Automatic && (WorldLoading || File.GetLastWriteTimeUtc(path) <= WorldLoadedAt)) return;
       BackupFile(path);
-      if (!setting.Value)
+      if (setting.Value == DataMode.Automatic)
       {
         Log.Info($"Automatically enabling {setting.Definition.Key} after editing {Path.GetFileName(path)}.");
-        setting.Value = true;
+        setting.Value = DataMode.On;
       }
       else if (ExpandWorldData.Configuration.DataReload)
         action();

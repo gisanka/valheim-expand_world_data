@@ -414,16 +414,18 @@ public class ConfigSync
         packageFlags = package.ReadByte();
       }
 
+      ParsedConfigs configs = ReadConfigsFromPackage(package);
+
       if ((packageFlags & PARTIAL_CONFIGS) == 0)
       {
         resetConfigsFromServer();
       }
 
-      ParsedConfigs configs = ReadConfigsFromPackage(package);
-
       ConfigFile? configFile = null;
       bool originalSaveOnConfigSet = false;
-      foreach (KeyValuePair<OwnConfigEntryBase, object?> configKv in configs.configValues)
+      // Other setting callbacks must already see the incoming server mode.
+      foreach (KeyValuePair<OwnConfigEntryBase, object?> configKv in configs.configValues
+        .OrderByDescending(pair => ReferenceEquals(pair.Key.BaseConfig, Configuration.configServerOnly)))
       {
         if (!isServer && configKv.Key.LocalBaseValue == null)
         {
@@ -437,6 +439,7 @@ public class ConfigSync
           configFile.SaveOnConfigSet = false;
         }
         configKv.Key.BaseConfig.BoxedValue = configKv.Value;
+        if (!isServer) Configuration.ApplyServerOnly(configKv.Key.BaseConfig);
       }
       if (configFile is not null)
       {
@@ -597,7 +600,8 @@ public class ConfigSync
   {
     ConfigFile? configFile = null;
     bool originalSaveOnConfigSet = false;
-    foreach (OwnConfigEntryBase config in allConfigs.Where(config => config.LocalBaseValue != null))
+    foreach (OwnConfigEntryBase config in allConfigs.Where(config => config.LocalBaseValue != null)
+      .OrderByDescending(config => ReferenceEquals(config.BaseConfig, Configuration.configServerOnly)))
     {
       if (configFile is null)
       {
@@ -606,6 +610,7 @@ public class ConfigSync
         configFile.SaveOnConfigSet = false;
       }
       config.BaseConfig.BoxedValue = config.LocalBaseValue;
+      Configuration.ApplyServerOnly(config.BaseConfig, restoreLocal: true);
       config.LocalBaseValue = null;
     }
     if (configFile is not null)
@@ -1012,9 +1017,7 @@ public class ConfigSync
     foreach (ConfigEntryBase config in configList)
     {
       // Clients need the active mode even when all customizations are reset to defaults.
-      var value = ReferenceEquals(config, Configuration.configServerOnly)
-        ? Configuration.ServerOnly
-        : defaults ? config.DefaultValue : config.BoxedValue;
+      var value = Configuration.GetSyncedValue(config, defaults, isServer);
       AddEntryToPackage(package, new PackageEntry { section = config.Definition.Section, key = config.Definition.Key, type = configType(config), value = value });
     }
 

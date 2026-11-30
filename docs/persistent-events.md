@@ -14,15 +14,19 @@ Outside server-only mode, active events are saved to the world by their position
 
 ## Server-only mode
 
-With `Server only` *and* `Persistent event data` enabled, `name` selects an existing vanilla event. Its original index is preserved regardless of YAML order. Unknown or duplicate names cause rejection; missing entries keep their original definitions.
+With `Server only` enabled and `Persistent event data` set to `On`, `name` selects an existing vanilla event. Its original index is preserved regardless of YAML order. Unknown or duplicate names cause rejection; missing entries keep their original definitions. Automatic data migration adds missing native events to the file.
 
 All fields are configurable except `mapToken`, `environment`, `perBiomeEnvironments` and `graphicalEffects`, which are read from the client's original definitions. Event names cannot be changed or added. Clients do not receive the server's YAML.
 
+Other mods must preserve the native event list and its indices. An original event reference or a `ZNetView` does not prove vanilla compatibility: every network prefab created by the event must also exist on the clients.
+
 Omitted native settings retain the event's original values, including locations, object groups, radius and duration settings. Use `location: ''` to remove the original location and `objects: []` to remove its object groups. Automatic starts are disabled by default; keys restrict only automatic starts, while `enabled: false` also blocks native triggers. Configure `minDuration` or `maxDuration` to enable EWD duration handling; setting both to zero makes the event indefinite. The actual radius and time values are sent through the native event synchronization.
 
-Object prefabs must be available to vanilla clients and have a `ZNetView`. Blueprints composed of networked prefabs and custom ZDO data are supported through the existing EWD object-spawn path. Plain prefabs without custom data use native object spawning. Locations must already exist in location data. Native terrain editing is allowed; the world generator is not changed. ZDO values only affect behavior supported by the client's components. Direct object blueprints follow the normal EWD object-spawn behavior; location blueprints use the location terrain pipeline.
+Object prefabs must be available to vanilla clients and have a `ZNetView`. Original event containers are also supported for direct placement without custom data, even when they are not registered as network prefabs. Inside blueprints or with custom data, a registered network prefab is required. Blueprints composed of networked prefabs and custom ZDO data are supported through the existing EWD object-spawn path. Plain prefabs without custom data use native object spawning. Locations must already exist in location data. Native terrain editing is allowed; the world generator is not changed. ZDO values only affect behavior supported by the client's components. Direct object blueprints follow the normal EWD object-spawn behavior; location blueprints use the location terrain pipeline.
 
 Messages use the native message RPC. Commands run on the server and require the corresponding commands or server mods to be installed there. End messages and commands use the configuration active when the event ends, including after reload or restart.
+
+Event contents are checked again before starting, including blueprints edited after the event YAML was loaded. Invalid content prevents the start before any event location or object group is placed. Duration fields present in YAML are explicit overrides, including values copied from an export; omit them to retain native startup timing.
 
 Reloads leave active event radii, time values and generated objects unchanged. Placement and content changes apply to future starts; disabling the data restores original definitions without stopping active events. Automatic roll timers restart after reload or server restart. No world regeneration is needed.
 

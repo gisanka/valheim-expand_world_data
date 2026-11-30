@@ -44,12 +44,12 @@ The following files and settings remain configurable:
 - `expand_locations.yaml`: Server-generated location content.
 - `expand_rooms.yaml`: Server-generated room content.
 - `expand_vegetation.yaml`: Server-generated vegetation and pickables.
-- `expand_altbiomes.yaml`: `blockLocationNames` and `blockVegetationNames` for existing vanilla alt biomes. Enable `Alt biome data` to apply them.
+- `expand_altbiomes.yaml`: `blockLocationNames` and `blockVegetationNames` for existing vanilla alt biomes. Set `Alt biome data` to `On` to apply them.
 - `expand_events.yaml`: Selection rules and server-side commands for existing event names.
-- `expand_persistent_events.yaml`: Existing vanilla events, including start conditions, placement, objects, radius, duration, messages and commands. Enable `Persistent event data` to apply them. Client appearance remains native.
+- `expand_persistent_events.yaml`: Existing vanilla events, including start conditions, placement, objects, radius, duration, messages and commands. Set `Persistent event data` to `On` to apply them. Client appearance remains native.
 - `expand_world_data.cfg`: `Zone spawners`, `Random locations`, event timing, multiple events and per-player checks. File reload, migration, data splitting and blueprint folder settings also remain available.
 
-Use prefabs available to the clients. Custom discovery labels, building restrictions, interior environments and custom map icons require client support. **Location** icons (StartTemple, Vendor_BlackForest, Hildir_camp, BogWitch_Camp and AncientUpgradeStation) are still supported. Non-networked location visuals use the client's original prefab.
+Use prefabs available to the clients. Custom discovery labels, building restrictions, interior environments and custom map icons require client support. Vanilla location icons remain supported. Non-networked location visuals use the client's original prefab.
 
 The following customizations are ignored:
 
@@ -60,7 +60,7 @@ The following customizations are ignored:
 - Terrain generation, biome placement and nature rules.
 - Ashlands and Deep North terrain restrictions and gaps.
 - Custom map and water colors, lava behavior and location altitude scaling.
-- Event spawns, duration, radius, pause behavior, spawner delay, messages, music and forced environment. These retain their original values.
+- Regular event spawns, duration, radius, pause behavior, spawner delay, messages, music and forced environment. These retain their original values.
 
 Saved settings are preserved. Clients with a compatible EWD version can join; their local EWD customizations are suspended until logout.
 

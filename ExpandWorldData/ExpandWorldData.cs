@@ -24,7 +24,7 @@ public class EWD : BaseUnityPlugin
 {
   public const string GUID = "expand_world_data";
   public const string NAME = "Expand World Data";
-  public const string VERSION = "1.83";
+  public const string VERSION = "1.84";
 #nullable disable
   public static EWD Instance;
   public static Harmony Harmony;
@@ -46,6 +46,7 @@ public class EWD : BaseUnityPlugin
     Refresh.Register(Regen.Water, WaterColor.Regenerate);
     var initialRevision = Migrations.ReadRevision(Config.ConfigFilePath);
     var movedSettings = ConfigMoves.Read(Config);
+    ConfigMoves.MigrateDataModes(Config);
     ConfigWrapper wrapper = new("expand_config", Config, ConfigSync, () =>
     {
       if (!Configuration.ServerOnly) Refresh.Request(Regen.World);
@@ -86,19 +87,18 @@ public class EWD : BaseUnityPlugin
       Log.Error(e.ToString());
     }
   }
+  private static void EnableAuto(BepInEx.Configuration.ConfigEntry<DataMode> entry)
+  {
+    if (Configuration.IsDataAllowed(entry) && entry.Value == DataMode.Automatic) entry.Value = DataMode.On;
+  }
   public void Start()
   {
-    if (Chainloader.PluginInfos.ContainsKey("expand_world_events") && !Configuration.DataEvents)
-    {
-      Configuration.configDataEvents.Value = true;
-    }
+    if (Chainloader.PluginInfos.ContainsKey("expand_world_events"))
+      EnableAuto(Configuration.configDataEvents);
     if (Chainloader.PluginInfos.ContainsKey("expand_world_spawns"))
     {
-      if (!Configuration.DataSpawns)
-      {
-        Configuration.configDataSpawns.Value = true;
-      }
-      Configuration.configDataDrops.Value = true;
+      EnableAuto(Configuration.configDataSpawns);
+      EnableAuto(Configuration.configDataDrops);
     }
     BiomeManager.NamesFromFile();
     new DebugCommands();

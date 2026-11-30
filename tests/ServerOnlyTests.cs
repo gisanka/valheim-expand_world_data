@@ -7,6 +7,10 @@ using System.Runtime.Serialization;
 using BepInEx.Configuration;
 using ExpandWorldData.Locations;
 using NUnit.Framework;
+using Service;
+using Common;
+using HarmonyLib;
+using System.Linq;
 
 namespace ExpandWorldData.Tests;
 
@@ -205,23 +209,28 @@ public class ServerOnlyTests
     var previousMode = mode.GetValue(null);
     var previousEntry = field.GetValue(null);
     var config = new ConfigFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".cfg"), false);
-    var entry = config.Bind("test", name, true);
+    ConfigEntryBase entry = field.FieldType == typeof(ConfigEntry<DataMode>)
+      ? config.Bind("test", name, DataMode.On)
+      : config.Bind("test", name, true);
     try
     {
       field.SetValue(null, entry);
       mode.SetValue(null, true);
       Assert.That(getter.GetValue(null), Is.EqualTo(supported));
-      Assert.That(entry.Value, Is.True, "Saved choice must not be overwritten.");
+      Assert.That(entry.BoxedValue, Is.EqualTo(entry is ConfigEntry<DataMode> ? (object)DataMode.On : true), "Saved choice must not be overwritten.");
       mode.SetValue(null, false);
       Assert.That(getter.GetValue(null), Is.True, "Normal mode must restore the saved choice.");
-      entry.Value = false;
+      entry.BoxedValue = entry is ConfigEntry<DataMode> ? (object)DataMode.Off : false;
       Assert.That(getter.GetValue(null), Is.False);
-      if (name.StartsWith("Data") && name != "DataReload" && name != "DataMigration")
+      if (entry is ConfigEntry<DataMode> dataEntry)
       {
-        Assert.That(Configuration.IsDataAllowed(entry), Is.True);
+        Assert.That(Configuration.IsDataAllowed(dataEntry), Is.True);
         mode.SetValue(null, true);
-        Assert.That(Configuration.IsDataAllowed(entry), Is.EqualTo(supported));
-        Assert.That(entry.Value, Is.False, "An ignored file must not enable its saved setting.");
+        Assert.That(Configuration.IsDataAllowed(dataEntry), Is.EqualTo(supported));
+        Assert.That(dataEntry.Value, Is.EqualTo(DataMode.Off), "An ignored file must not enable its saved setting.");
+        dataEntry.Value = DataMode.Automatic;
+        Assert.That(getter.GetValue(null), Is.False);
+        Assert.That(dataEntry.Value, Is.EqualTo(DataMode.Automatic));
       }
     }
     finally
@@ -229,5 +238,64 @@ public class ServerOnlyTests
       field.SetValue(null, previousEntry);
       mode.SetValue(null, previousMode);
     }
+  }
+
+  [TestCase(false, true)]
+  [TestCase(true, false)]
+  public void ServerModeIsAppliedEvenWhenTheStoredValueDoesNotChange(bool previous, bool received)
+  {
+    var flags = BindingFlags.Static | BindingFlags.NonPublic;
+    var mode = typeof(Configuration).GetProperty(nameof(Configuration.ServerOnly))!;
+    var savedMode = mode.GetValue(null);
+    var savedSetting = Configuration.configServerOnly;
+    var pending = typeof(Refresh).GetField("Pending", flags)!;
+    var timer = typeof(Refresh).GetField("Timer", flags)!;
+    var savedPending = pending.GetValue(null);
+    var savedTimer = timer.GetValue(null);
+    var config = new ConfigFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".cfg"), false) { SaveOnConfigSet = false };
+    var setting = config.Bind("Test", "Server only", received);
+    var events = 0;
+    setting.SettingChanged += (_, _) => events++;
+    try
+    {
+      Configuration.configServerOnly = setting;
+      mode.SetValue(null, previous);
+      Refresh.Clear();
+      setting.Value = received;
+      Assert.That(events, Is.Zero);
+      Assert.That(Configuration.ServerOnly, Is.EqualTo(previous), "Saved edits alone must not change the active mode.");
+      typeof(Configuration).GetMethod("ApplyServerOnly", flags)!.Invoke(null, new object[] { setting, false });
+      Assert.That(Configuration.ServerOnly, Is.EqualTo(received));
+      Assert.That(Refresh.IsPending(Regen.Patches), Is.True);
+    }
+    finally
+    {
+      Configuration.configServerOnly = savedSetting;
+      mode.SetValue(null, savedMode);
+      pending.SetValue(null, savedPending);
+      timer.SetValue(null, savedTimer);
+    }
+  }
+
+  [TestCase("HandleConfigSyncRPC")]
+  [TestCase("resetConfigsFromServer")]
+  public void ReceiveAndLogoutApplyTheActiveModeExplicitly(string methodName)
+  {
+    var flags = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic;
+    var method = typeof(ServerSync.ConfigSync).GetMethod(methodName, flags)!;
+    var update = typeof(Configuration).GetMethod("ApplyServerOnly", flags)!;
+    var instructions = PatchProcessor.GetOriginalInstructions(method);
+    Assert.That(instructions.Count(code => code.Calls(update)), Is.EqualTo(1));
+    Assert.That(instructions.Any(code => code.operand is MethodInfo called && called.Name == "OrderByDescending"), Is.True,
+      "The mode must be applied before callbacks for other settings.");
+  }
+
+  [Test]
+  public void LegacyAutomaticEnablingRespectsTheServerOnlyAllowlist()
+  {
+    var flags = BindingFlags.Static | BindingFlags.NonPublic;
+    var method = typeof(EWD).GetMethod("EnableAuto", flags)!;
+    var allowed = typeof(Configuration).GetMethod(nameof(Configuration.IsDataAllowed))!;
+    Assert.That(PatchProcessor.GetOriginalInstructions(method).Count(code => code.Calls(allowed)), Is.EqualTo(1));
   }
 }
