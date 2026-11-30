@@ -3,21 +3,23 @@ using System.IO;
 using System.Linq;
 using ExpandWorldData.Data;
 using Service;
+using UnityEngine;
 
 namespace ExpandWorldData.PersistentEvents;
 
-public class PersistentEventManager
+public partial class PersistentEventManager
 {
   public static readonly string FilePath = Path.Combine(Yaml.Directory, "expand_persistent_events.yaml");
   public const string Pattern = "expand_persistent_events*.yaml";
   public static List<PersistentEventSystem.PersistentEvent> Originals = [];
+  internal static readonly Dictionary<string, GameObject> OriginalPrefabs = [];
   public static bool HasData { get; private set; }
 
   public static void CreateConfigs() => Instance.CreateConfigs();
 
   public static void ReadConfigs() => Instance.ReadConfigs();
 
-  public static void FromSetting(string yaml) => Instance.FromSetting(yaml);
+  public static void FromSetting(string yaml) => Instance.FromSetting(Configuration.ServerOnly ? "" : yaml);
 
   private class Sync : SyncedDataManager
   {
@@ -26,6 +28,7 @@ public class PersistentEventManager
     protected override bool DataEnabled => Configuration.DataPersistentEvents;
     protected override string ConfigValue { get => Configuration.valuePersistentEventData.Value; set => Configuration.valuePersistentEventData.Value = value; }
     protected override SetResult Set(Dictionary<string, string> files) => PersistentEventManager.Set(files);
+    protected override string ToSyncValue(Dictionary<string, string> files) => Configuration.ServerOnly ? "" : base.ToSyncValue(files);
     protected override void WriteDefaultConfig()
     {
       if (Originals.Count == 0) return;
@@ -51,8 +54,12 @@ public class PersistentEventManager
 
   public static void Initialize()
   {
+    OriginalPrefabs.Clear();
     if (PersistentEventSystem.instance == null) return;
     Originals = [.. PersistentEventSystem.instance.m_possibleEvents];
+    // Native events can reference containers that are not registered in ZNetScene.
+    foreach (var prefab in Originals.SelectMany(ev => ev.objectsToSpawn).SelectMany(group => group.prefabs ?? []))
+      if (prefab) OriginalPrefabs[prefab.name] = prefab;
     HasData = false;
   }
 
@@ -92,6 +99,7 @@ public class PersistentEventManager
       HasData = false;
       return SetResult.Applied;
     }
+    if (Configuration.ServerOnly) return LoadServerOnly(system, files);
     if (!Yaml.TryDeserialize<PersistentEventYaml, PersistentEventSystem.PersistentEvent>(files, PersistentEventLoader.FromData, out var data)) return SetResult.Failed;
     if (data.Count == 0) return SetResult.Failed;
     if (YamlDataManager.BackfillEnabled && AddMissingEntries(data)) return SetResult.Rewritten;

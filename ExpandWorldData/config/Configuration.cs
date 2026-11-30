@@ -24,21 +24,29 @@ public partial class Configuration
 {
 #nullable disable
   public static ConfigEntry<bool> configServerOnly;
-  public static bool ServerOnly => configServerOnly.Value;
+  public static bool ServerOnly { get; private set; }
+  public static bool IsDataAllowed(ConfigEntry<DataMode> setting) => !ServerOnly
+    || ReferenceEquals(setting, configDataDungeons)
+    || ReferenceEquals(setting, configDataRooms)
+    || ReferenceEquals(setting, configDataLocation)
+    || ReferenceEquals(setting, configDataVegetation)
+    || ReferenceEquals(setting, configDataAltBiomes)
+    || ReferenceEquals(setting, configDataPersistentEvents)
+    || ReferenceEquals(setting, configDataEvents);
   public static ConfigEntry<bool> configSplitDataPerMod;
   public static bool SplitDataPerMod => configSplitDataPerMod.Value;
   public static ConfigEntry<bool> configLegacyGeneration;
-  public static bool LegacyGeneration => configLegacyGeneration.Value;
+  public static bool LegacyGeneration => !ServerOnly && configLegacyGeneration.Value;
   public static ConfigEntry<bool> configCustomWaterColor;
-  public static bool CustomWaterColor => configCustomWaterColor.Value;
+  public static bool CustomWaterColor => !ServerOnly && configCustomWaterColor.Value;
   public static ConfigEntry<DataMode> configDataEvents;
   public static bool DataEvents => configDataEvents.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataPersistentEvents;
   public static bool DataPersistentEvents => configDataPersistentEvents.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataSpawns;
-  public static bool DataSpawns => configDataSpawns.Value == DataMode.On;
+  public static bool DataSpawns => !ServerOnly && configDataSpawns.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataDrops;
-  public static bool DataDrops => configDataDrops.Value == DataMode.On;
+  public static bool DataDrops => !ServerOnly && configDataDrops.Value == DataMode.On;
   public static ConfigEntry<bool> configMultipleEvents;
   public static bool MultipleEvents => configMultipleEvents.Value;
   public static ConfigEntry<bool> configCheckPerPlayer;
@@ -55,7 +63,7 @@ public partial class Configuration
   public static ConfigEntry<bool> configRandomLocations;
   public static bool RandomLocations => configRandomLocations.Value;
   public static ConfigEntry<bool> configScaleLocationAltitudeRequirement;
-  public static bool ScaleLocationAltitudeRequirement => configScaleLocationAltitudeRequirement.Value;
+  public static bool ScaleLocationAltitudeRequirement => !ServerOnly && configScaleLocationAltitudeRequirement.Value;
   private static ConfigEntry<string> configLocationPregenerationWait;
   private static ConfigEntry<string> configExtraLoadingDelay;
   public static float LocationPregenerationWait => ReadDuration(configLocationPregenerationWait);
@@ -100,13 +108,13 @@ public partial class Configuration
   public static CustomSyncedValue<string> valuePersistentEventData;
   public static CustomSyncedValue<string> valueDropData;
   public static ConfigEntry<DataMode> configDataEnvironments;
-  public static bool DataEnvironments => configDataEnvironments.Value == DataMode.On;
+  public static bool DataEnvironments => !ServerOnly && configDataEnvironments.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataVegetation;
   public static bool DataVegetation => configDataVegetation.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataAltBiomes;
   public static bool DataAltBiomes => configDataAltBiomes.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataClutter;
-  public static bool DataClutter => configDataClutter.Value == DataMode.On;
+  public static bool DataClutter => !ServerOnly && configDataClutter.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataDungeons;
   public static bool DataDungeons => configDataDungeons.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataRooms;
@@ -115,11 +123,11 @@ public partial class Configuration
   public static ConfigEntry<DataMode> configDataLocation;
   public static bool DataLocation => configDataLocation.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataBiome;
-  public static bool DataBiome => configDataBiome.Value == DataMode.On;
+  public static bool DataBiome => !ServerOnly && configDataBiome.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataTerritory;
-  public static bool DataTerritory => configDataTerritory.Value == DataMode.On;
+  public static bool DataTerritory => !ServerOnly && configDataTerritory.Value == DataMode.On;
   public static ConfigEntry<DataMode> configDataWorld;
-  public static bool DataWorld => configDataWorld.Value == DataMode.On;
+  public static bool DataWorld => !ServerOnly && configDataWorld.Value == DataMode.On;
   public static ConfigEntry<bool> configDataMigration;
   public static bool DataMigration => configDataMigration.Value;
   public static ConfigEntry<int> configDataRevision;
@@ -133,10 +141,19 @@ public partial class Configuration
 
   private static string DataDescription(string what) => $"Use {what}. On: enabled. Automatic: enabled automatically when the data file is edited. Off: never enabled automatically.";
 
+  internal static void ApplyServerOnly(ConfigEntryBase setting)
+  {
+    if (!ReferenceEquals(setting, configServerOnly)) return;
+    ServerOnly = configServerOnly.Value;
+    Refresh.Request(Regen.Patches);
+  }
+
   public static void Init(ConfigWrapper wrapper, int initialRevision)
   {
     var section = "1. General";
-    configServerOnly = wrapper.Bind(section, "Server only", false, false, "Allow clients without EWD. Clients with EWD ignore their local configs.");
+    configServerOnly = wrapper.Bind(section, "Server only", false, false, "Allow clients without EWD. Clients with EWD ignore their local configs. Requires restart to take effect.");
+    // Keep the active mode unchanged until restart, including during config reloads.
+    ServerOnly = configServerOnly.Value;
     configLegacyGeneration = wrapper.Bind(section, "Legacy generation", false, true, "Old Expand World had a bug that cause incorrect generation near biome borders. Set this true for older worlds.");
     configLegacyGeneration.SettingChanged += (s, e) => Refresh.Request(Regen.Patches);
     configZoneSpawners = wrapper.Bind(section, "Zone spawners", true, false, "If disabled, zone spawners are not generated.");
@@ -186,11 +203,11 @@ public partial class Configuration
     configDataLocation.SettingChanged += (s, e) => LocationManager.ReadConfigs();
     configDataVegetation = wrapper.BindData(section, "Vegetation data", false, DataDescription("vegetation data"));
     configDataVegetation.SettingChanged += (s, e) => VegetationManager.ReadConfigs();
-    configDataAltBiomes = wrapper.BindData(section, "Alt biome data", false, DataDescription("alternative biome data"));
+    configDataAltBiomes = wrapper.BindData(section, "Alt biome data", false, DataDescription("alternative biome data") + " In Server only, apply only location and vegetation blocklists for existing alt biomes.");
     configDataAltBiomes.SettingChanged += (s, e) => AltBiomeManager.ReadConfigs();
     configDataEvents = wrapper.BindData(section, "Event data", false, DataDescription("event data"));
     configDataEvents.SettingChanged += (s, e) => EventManager.ReadConfigs();
-    configDataPersistentEvents = wrapper.BindData(section, "Persistent event data", false, DataDescription("persistent event data"));
+    configDataPersistentEvents = wrapper.BindData(section, "Persistent event data", false, DataDescription("persistent event data") + " In Server only, keep existing event identities and native client appearance.");
     configDataPersistentEvents.SettingChanged += (s, e) => PersistentEvents.PersistentEventManager.ReadConfigs();
     configDataSpawns = wrapper.BindData(section, "Spawn data", false, DataDescription("spawn data"));
     configDataSpawns.SettingChanged += (s, e) => SpawnManager.ReadConfigs();

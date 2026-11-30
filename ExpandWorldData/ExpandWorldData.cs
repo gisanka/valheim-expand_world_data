@@ -47,7 +47,10 @@ public class EWD : BaseUnityPlugin
     var initialRevision = Migrations.ReadRevision(Config.ConfigFilePath);
     var movedSettings = ConfigMoves.Read(Config);
     ConfigMoves.MigrateDataModes(Config);
-    ConfigWrapper wrapper = new("expand_config", Config, ConfigSync, () => Refresh.Request(Regen.World));
+    ConfigWrapper wrapper = new("expand_config", Config, ConfigSync, () =>
+    {
+      if (!Configuration.ServerOnly) Refresh.Request(Regen.World);
+    });
     Configuration.Init(wrapper, initialRevision);
     ConfigMoves.Apply(Config, movedSettings);
     LegacyEventsConfiguration.Migrate(Config);
@@ -84,7 +87,7 @@ public class EWD : BaseUnityPlugin
   }
   private static void EnableAuto(BepInEx.Configuration.ConfigEntry<DataMode> entry)
   {
-    if (entry.Value == DataMode.Automatic) entry.Value = DataMode.On;
+    if (Configuration.IsDataAllowed(entry) && entry.Value == DataMode.Automatic) entry.Value = DataMode.On;
   }
   public void Start()
   {
