@@ -123,7 +123,7 @@ public static class LocationClientData
     Spawn.Requirements.RefreshLocations();
     foreach (var location in Location.s_allLocations)
     {
-      if (location && GetLocationData(location.GetComponentInParent<LocationProxy>()) != null)
+      if (!Configuration.ServerOnly && location && GetLocationData(location.GetComponentInParent<LocationProxy>()) != null)
         location.m_noBuild = false;
     }
   }

@@ -264,7 +264,7 @@ public class ServerOnlyTests
       setting.Value = received;
       Assert.That(events, Is.Zero);
       Assert.That(Configuration.ServerOnly, Is.EqualTo(previous), "Saved edits alone must not change the active mode.");
-      typeof(Configuration).GetMethod("ApplyServerOnly", flags)!.Invoke(null, new object[] { setting });
+      typeof(Configuration).GetMethod("ApplyServerOnly", flags)!.Invoke(null, new object[] { setting, false });
       Assert.That(Configuration.ServerOnly, Is.EqualTo(received));
       Assert.That(Refresh.IsPending(Regen.Patches), Is.True);
     }

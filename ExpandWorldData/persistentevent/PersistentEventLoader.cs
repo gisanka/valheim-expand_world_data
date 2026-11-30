@@ -22,6 +22,8 @@ public class PersistentEventLoader
     return prefab ? prefab : GetOriginalPrefab(name);
   }
 
+  internal static bool HasNetworkView(GameObject prefab) => prefab.GetComponent<ZNetView>();
+
   public static PersistentEventSystem.PersistentEvent FromData(PersistentEventYaml data, string fileName)
   {
     var hasDuration = data.minDuration > 0f || data.maxDuration > 0f;

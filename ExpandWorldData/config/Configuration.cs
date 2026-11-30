@@ -25,6 +25,7 @@ public partial class Configuration
 #nullable disable
   public static ConfigEntry<bool> configServerOnly;
   public static bool ServerOnly { get; private set; }
+  private static bool LocalServerOnly;
   public static bool IsDataAllowed(ConfigEntry<DataMode> setting) => !ServerOnly
     || ReferenceEquals(setting, configDataDungeons)
     || ReferenceEquals(setting, configDataRooms)
@@ -141,19 +142,23 @@ public partial class Configuration
 
   private static string DataDescription(string what) => $"Use {what}. On: enabled. Automatic: enabled automatically when the data file is edited. Off: never enabled automatically.";
 
-  internal static void ApplyServerOnly(ConfigEntryBase setting)
+  internal static void ApplyServerOnly(ConfigEntryBase setting, bool restoreLocal = false)
   {
     if (!ReferenceEquals(setting, configServerOnly)) return;
-    ServerOnly = configServerOnly.Value;
+    ServerOnly = restoreLocal ? LocalServerOnly : configServerOnly.Value;
     Refresh.Request(Regen.Patches);
   }
+
+  internal static object? GetSyncedValue(ConfigEntryBase setting, bool defaults, bool fromServer) =>
+    fromServer && ReferenceEquals(setting, configServerOnly) ? ServerOnly
+      : defaults ? setting.DefaultValue : setting.BoxedValue;
 
   public static void Init(ConfigWrapper wrapper, int initialRevision)
   {
     var section = "1. General";
     configServerOnly = wrapper.Bind(section, "Server only", false, false, "Allow clients without EWD. Clients with EWD ignore their local configs. Requires restart to take effect.");
     // Keep the active mode unchanged until restart, including during config reloads.
-    ServerOnly = configServerOnly.Value;
+    ServerOnly = LocalServerOnly = configServerOnly.Value;
     configLegacyGeneration = wrapper.Bind(section, "Legacy generation", false, true, "Old Expand World had a bug that cause incorrect generation near biome borders. Set this true for older worlds.");
     configLegacyGeneration.SettingChanged += (s, e) => Refresh.Request(Regen.Patches);
     configZoneSpawners = wrapper.Bind(section, "Zone spawners", true, false, "If disabled, zone spawners are not generated.");

@@ -2,6 +2,8 @@
 
 Locations are the points of interest in the world, like structures and dungeons.
 
+In server-only mode, a connected vanilla client may keep an already displayed location icon until reconnecting after an icon change.
+
 See the [wiki](https://valheim.wiki/Point_of_Interest) for more info.
 
 Locations are pregenerated at world generation. This means that console commands must be used to apply changes to existing worlds. Vanilla command `genloc` can be used to redistribute them on unexplored areas. Recommended to use Upgrade World mod for more options.

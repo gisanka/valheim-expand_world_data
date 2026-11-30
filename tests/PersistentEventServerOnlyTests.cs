@@ -34,12 +34,14 @@ public class PersistentEventServerOnlyTests
   private ManualLogSource logger = null!;
   private bool mode;
   private Harmony? prefabHost;
+  private static readonly List<object> NetworkPrefabs = [];
 
   [SetUp]
   public void SetUp()
   {
     previous.Clear();
     errors.Clear();
+    NetworkPrefabs.Clear();
     prefabHost = null;
     foreach (var field in new[] { OriginalsField, ExtrasField, ObjectExtrasField, OriginalPrefabsField, typeof(Log).GetField("Logger", Static)! })
       previous.Add(field, field.GetValue(null));
@@ -333,6 +335,7 @@ public class PersistentEventServerOnlyTests
 
   [TestCase(null, null, false)]
   [TestCase(5f, 10f, true)]
+  [TestCase(20f, 40f, true)]
   [TestCase(0f, 0f, false)]
   public void DurationIsOnlyAppliedWhenConfiguredInServerOnly(float? min, float? max, bool expected)
   {
@@ -407,8 +410,11 @@ public class PersistentEventServerOnlyTests
       typeof(PersistentEventLoader).GetMethod("GetOriginalPrefab", Static),
       typeof(PersistentEventLoader).GetMethod("FindPrefab", Static),
       Manager.GetMethod("ValidateServerOnlyPrefab", Static),
+      Manager.GetMethod("ValidateServerOnlyLocation", Static),
       typeof(PersistentEventRuntime).GetMethod("FindOriginalObject", Static)
     }.Where(method => method != null)) prefabHost.Patch(method, transpiler: checks);
+    prefabHost.Patch(typeof(PersistentEventLoader).GetMethod("HasNetworkView", Static)!,
+      transpiler: new HarmonyMethod(typeof(PersistentEventServerOnlyTests), nameof(ManagedNetworkView)));
     foreach (var method in typeof(PersistentEventLoader).GetNestedTypes(Instance).SelectMany(type => type.GetMethods(Instance))
       .Where(method => method.ReturnType == typeof(bool) && method.GetParameters().Length == 1
         && method.GetParameters()[0].ParameterType.FullName == "UnityEngine.GameObject"))
@@ -445,6 +451,15 @@ public class PersistentEventServerOnlyTests
   }
 
   private static bool ManagedExists(object? value) => value != null;
+
+  private static bool HasManagedNetworkView(object value) => NetworkPrefabs.Any(prefab => ReferenceEquals(prefab, value));
+
+  private static IEnumerable<CodeInstruction> ManagedNetworkView() => new[]
+  {
+    new CodeInstruction(OpCodes.Ldarg_0),
+    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(PersistentEventServerOnlyTests), nameof(HasManagedNetworkView))),
+    new CodeInstruction(OpCodes.Ret)
+  };
 
   private static object CreatePrefabHandle()
   {
@@ -493,6 +508,87 @@ public class PersistentEventServerOnlyTests
     var scene = sceneType.GetField("s_instance", Static)!.GetValue(null)!;
     ((IDictionary)sceneType.GetField("m_namedPrefabs", Instance)!.GetValue(scene)!).Add(Parse.Hash(new[] { "NativeEventContainer" }, 0), registered);
     Assert.That(typeof(PersistentEventLoader).GetMethod("FindPrefab", Static)!.Invoke(null, new object[] { "NativeEventContainer" }), Is.SameAs(registered));
+  }
+
+  [TestCase(true, true, false)]
+  [TestCase(true, true, true)]
+  [TestCase(true, false, false)]
+  [TestCase(true, false, true)]
+  [TestCase(false, true, false)]
+  [TestCase(false, true, true)]
+  [TestCase(false, false, false)]
+  [TestCase(false, false, true)]
+  public void RegistryCollisionValidatesExactlyThePrefabUsedByBothPlacementPaths(bool original, bool networked, bool mixed)
+  {
+    PrepareOriginalPrefab("EventObject");
+    if (!original) ((IDictionary)OriginalPrefabsField.GetValue(null)!).Clear();
+    var registered = CreatePrefabHandle();
+    if (networked) NetworkPrefabs.Add(registered);
+    var sceneType = EventType.Assembly.GetType("ZNetScene")!;
+    var scene = sceneType.GetField("s_instance", Static)!.GetValue(null)!;
+    ((IDictionary)sceneType.GetField("m_namedPrefabs", Instance)!.GetValue(scene)!).Add(Parse.Hash(new[] { "EventObject" }, 0), registered);
+    var blueprint = new global::Data.Blueprint("Alternative");
+    ((IDictionary)typeof(global::Data.BlueprintCache).GetField("Loaded", Static)!.GetValue(null)!).Add(blueprint.Name, blueprint);
+    var result = Build(mixed ? ObjectsYaml("EventObject", "Alternative") : ObjectsYaml("EventObject"));
+    Assert.That(result.Status, Is.EqualTo(networked ? SetResult.Applied : SetResult.Failed));
+    if (!networked)
+    {
+      Assert.That(errors.Single(), Does.Contain("no ZNetView"));
+      return;
+    }
+    var group = ((IList)Field(result.Events[0]!, "objectsToSpawn")!)[0]!;
+    Assert.That(((IList)group.GetType().GetField("prefabs", Instance)!.GetValue(group)!)[0], Is.SameAs(registered));
+    Assert.That(typeof(PersistentEventRuntime).GetMethod("FindOriginalObject", Static)!.Invoke(null, new object[] { "EventObject" }), Is.Null);
+  }
+
+  [Test]
+  public void BlueprintEditsAreRejectedBeforeAnyEventPlacementCanStart()
+  {
+    PrepareOriginalPrefab("NativeEventContainer");
+    var loaded = (IDictionary)typeof(global::Data.BlueprintCache).GetField("Loaded", Static)!.GetValue(null)!;
+    var firstBlueprint = new global::Data.Blueprint("FirstBlueprint");
+    var secondBlueprint = new global::Data.Blueprint("SecondBlueprint");
+    loaded.Add(firstBlueprint.Name, firstBlueprint);
+    loaded.Add(secondBlueprint.Name, secondBlueprint);
+    var result = Build("- name: VanillaEventA\n  location: ''\n  objects:\n  - prefabs: [FirstBlueprint]\n  - prefabs: [SecondBlueprint]\n");
+    Assert.That(result.Status, Is.EqualTo(SetResult.Applied), string.Join("\n", errors));
+    ExtrasField.SetValue(null, result.Extras);
+    ObjectExtrasField.SetValue(null, result.Objects);
+    var definition = result.Events[0]!;
+    var canStart = typeof(PersistentEventRuntime).GetMethod("CanStart", Static)!;
+    Assert.That(canStart.Invoke(null, new[] { definition }), Is.True);
+    var invalid = (global::Data.BlueprintObject)FormatterServices.GetUninitializedObject(typeof(global::Data.BlueprintObject));
+    invalid.Prefab = "UnknownObject";
+    invalid.Chance = 1f;
+    secondBlueprint.Objects.Add(invalid);
+    loaded.Add(invalid.Prefab, null);
+    Assert.That(canStart.Invoke(null, new[] { definition }), Is.False);
+    Assert.That(errors.Single(), Does.Contain("UnknownObject"));
+    Assert.That(((IList)Field(definition, "objectsToSpawn")!), Has.Count.EqualTo(2));
+    var before = typeof(PersistentEventRuntime).GetMethod("BeforeStart", Static)!;
+    Assert.That(PatchProcessor.GetOriginalInstructions(before).Count(code => code.Calls(canStart)), Is.EqualTo(1));
+  }
+
+  [Test]
+  public void EventLocationIsCheckedAgainBeforeTheStart()
+  {
+    PrepareOriginalPrefab("NativeEventContainer");
+    var result = Build("- name: VanillaEventA\n  location: ''\n  objects: []\n");
+    Assert.That(result.Status, Is.EqualTo(SetResult.Applied));
+    ExtrasField.SetValue(null, result.Extras);
+    ObjectExtrasField.SetValue(null, result.Objects);
+    var definition = result.Events[0]!;
+    EventType.GetField("locationToSpawn")!.SetValue(definition, "RemovedLocation");
+    prefabHost!.Patch(Manager.GetMethod("ValidateServerOnlyLocation", Static)!,
+      prefix: new HarmonyMethod(typeof(PersistentEventServerOnlyTests), nameof(RejectChangedLocation)));
+    Assert.That(typeof(PersistentEventRuntime).GetMethod("CanStart", Static)!.Invoke(null, new[] { definition }), Is.False);
+    Assert.That(errors.Single(), Does.Contain("RemovedLocation"));
+  }
+
+  private static bool RejectChangedLocation(string name)
+  {
+    if (name == "RemovedLocation") throw new ArgumentException("RemovedLocation is no longer available.");
+    return true;
   }
 
   [Test]

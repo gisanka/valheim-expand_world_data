@@ -47,7 +47,26 @@ public static partial class PersistentEventRuntime
   internal static bool BeforeStart(PersistentEventSystem __instance, int sourceEventId)
   {
     if (!IsValid(__instance, sourceEventId)) return false;
-    return !PersistentEventLoader.Extra.TryGetValue(__instance.m_possibleEvents[sourceEventId], out var extra) || extra.Enabled;
+    return CanStart(__instance.m_possibleEvents[sourceEventId]);
+  }
+
+  internal static bool CanStart(PersistentEventSystem.PersistentEvent definition)
+  {
+    if (PersistentEventLoader.Extra.TryGetValue(definition, out var extra) && !extra.Enabled) return false;
+    if (!Configuration.ServerOnly) return true;
+    try
+    {
+      PersistentEventManager.ValidateServerOnlyLocation(definition.locationToSpawn ?? "");
+      foreach (var group in definition.objectsToSpawn)
+        if (PersistentEventLoader.ObjectExtra.TryGetValue(group, out var objects))
+          PersistentEventManager.ValidateServerOnlyPrefabs(objects.Prefabs, objects.Data == null);
+      return true;
+    }
+    catch (System.Exception e)
+    {
+      Log.Error(e.Message);
+      return false;
+    }
   }
 
   internal static void AfterListUpdate(PersistentEventSystem __instance, long target)
@@ -106,16 +125,6 @@ public static partial class PersistentEventRuntime
   internal static bool CreateObjects(PersistentEventSystem.ObjectSpawnSettings __instance, PersistentEventSystem.ActivePersistentEvent sourceEvent, List<Vector3>? spawnedObjectPositions)
   {
     if (!PersistentEventLoader.ObjectExtra.TryGetValue(__instance, out var extra) || extra.Prefabs.Length == 0) return true;
-    if (Configuration.ServerOnly)
-    {
-      // Blueprints can be edited independently after the event configuration was loaded.
-      try { PersistentEventManager.ValidateServerOnlyPrefabs(extra.Prefabs, extra.Data == null); }
-      catch (System.Exception e)
-      {
-        Log.Error(e.Message);
-        return false;
-      }
-    }
     spawnedObjectPositions ??= [];
     var count = Random.Range(__instance.minCount, Mathf.Max(__instance.maxCount, __instance.minCount));
     var maxSlope = __instance.maxSlope / 90f;
@@ -156,8 +165,8 @@ public static partial class PersistentEventRuntime
   internal static GameObject? FindOriginalObject(string name)
   {
     var original = PersistentEventLoader.GetOriginalPrefab(name);
-    if (!original) return null;
+    if (!original || !ReferenceEquals(PersistentEventLoader.FindPrefab(name), original)) return null;
     var registered = ZNetScene.instance.GetPrefab(name);
-    return registered && registered.GetComponent<ZNetView>() ? null : original;
+    return registered && PersistentEventLoader.HasNetworkView(registered) ? null : original;
   }
 }
